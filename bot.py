@@ -11,8 +11,8 @@ from telegram import (
     KeyboardButtonRequestChat,
     InlineKeyboardMarkup,
     InlineKeyboardButton,
+    LinkPreviewOptions,
 )
-from telegram.constants import ParseMode
 from telegram.ext import (
     Application,
     CommandHandler,
@@ -21,27 +21,39 @@ from telegram.ext import (
     filters,
 )
 
-logging.basicConfig(level=logging.INFO)
+logging.basicConfig(
+    format="%(asctime)s %(name)s %(levelname)s %(message)s", level=logging.INFO
+)
+log = logging.getLogger("idfinder")
 
 TOKEN = os.environ.get("BOT_TOKEN", "PASTE_YOUR_BOT_TOKEN")
+
+NO_PREVIEW = LinkPreviewOptions(is_disabled=True)
+LINE = "━━━━━━━━━━━━━━━"
 
 MENU = ReplyKeyboardMarkup(
     [
         [
             KeyboardButton("👤 User", request_users=KeyboardButtonRequestUsers(1)),
-            KeyboardButton("🤖 Bot", request_users=KeyboardButtonRequestUsers(2, user_is_bot=True)),
+            KeyboardButton(
+                "🤖 Bot", request_users=KeyboardButtonRequestUsers(2, user_is_bot=True)
+            ),
         ],
         [
-            KeyboardButton("👥 Group", request_chat=KeyboardButtonRequestChat(3, chat_is_channel=False)),
-            KeyboardButton("📢 Channel", request_chat=KeyboardButtonRequestChat(4, chat_is_channel=True)),
+            KeyboardButton(
+                "👥 Group",
+                request_chat=KeyboardButtonRequestChat(3, chat_is_channel=False),
+            ),
+            KeyboardButton(
+                "📢 Channel",
+                request_chat=KeyboardButtonRequestChat(4, chat_is_channel=True),
+            ),
         ],
         [KeyboardButton("🪪 My ID")],
     ],
     resize_keyboard=True,
-    input_field_placeholder="ID, @username ya forwarded msg bhejo",
+    input_field_placeholder="Send an ID, @username or a forwarded message",
 )
-
-LINE = "━━━━━━━━━━━━━━━"
 
 
 def e(text) -> str:
@@ -51,36 +63,41 @@ def e(text) -> str:
 def user_card(uid: int, name: str = "", username: str = "", bio: str = ""):
     shown = e(name) or "User"
     text = f"👤 <b>USER INFO</b>\n{LINE}\n"
-    text += f"✨ <b>Name:</b> <a href=\"tg://user?id={uid}\">{shown}</a>\n"
+    text += f'✨ <b>Name:</b> <a href="tg://user?id={uid}">{shown}</a>\n'
     text += f"🆔 <b>ID:</b> <code>{uid}</code>\n"
     if username:
         text += f"🔗 <b>Username:</b> @{e(username)}\n"
     if bio:
         text += f"📝 <b>Bio:</b> {e(bio)}\n"
-    text += f"{LINE}\n👆 Naam pe tap karke profile kholo"
+    text += f"{LINE}\n👆 Tap the name to open the profile"
     rows = [[InlineKeyboardButton("👤 Open Profile", url=f"tg://user?id={uid}")]]
     if username:
-        rows.append([InlineKeyboardButton("🌐 Open via Username", url=f"https://t.me/{username}")])
+        rows.append(
+            [InlineKeyboardButton("🌐 Open via Username", url=f"https://t.me/{username}")]
+        )
     return text, InlineKeyboardMarkup(rows)
 
 
 def chat_card(cid: int, title: str = "", username: str = "", kind: str = "chat", link: str = ""):
     icons = {"channel": "📢", "supergroup": "👥", "group": "👥"}
     icon = icons.get(kind, "💬")
-    text = f"{icon} <b>{kind.upper()} INFO</b>\n{LINE}\n"
+    label = "GROUP" if kind in ("group", "supergroup") else kind.upper()
+    text = f"{icon} <b>{label} INFO</b>\n{LINE}\n"
     text += f"✨ <b>Title:</b> {e(title) or 'Unknown'}\n"
     text += f"🆔 <b>ID:</b> <code>{cid}</code>\n"
     if username:
         text += f"🔗 <b>Username:</b> @{e(username)}\n"
     text += f"{LINE}\n"
-    rows = []
     if username:
         link = f"https://t.me/{username}"
     if link:
-        rows.append([InlineKeyboardButton(f"{icon} Open {kind.title()}", url=link)])
+        kb = InlineKeyboardMarkup(
+            [[InlineKeyboardButton(f"{icon} Open {label.title()}", url=link)]]
+        )
     else:
-        text += "🔒 Private hai, link nahi mil sakta (bot admin ho to invite link ban sakta hai)"
-    return text, InlineKeyboardMarkup(rows) if rows else None
+        kb = None
+        text += "🔒 This chat is private, so no link is available.\nMake the bot an admin there to get an invite link."
+    return text, kb
 
 
 async def send_user(update: Update, context: ContextTypes.DEFAULT_TYPE, uid: int):
@@ -90,10 +107,12 @@ async def send_user(update: Update, context: ContextTypes.DEFAULT_TYPE, uid: int
         name = c.full_name or c.title or ""
         username = c.username or ""
         bio = c.bio or ""
-    except Exception:
-        pass
+    except Exception as ex:
+        log.info("get_chat(%s) failed: %s", uid, ex)
     text, kb = user_card(uid, name, username, bio)
-    await update.message.reply_html(text, reply_markup=kb, disable_web_page_preview=True)
+    await update.effective_message.reply_html(
+        text, reply_markup=kb, link_preview_options=NO_PREVIEW
+    )
 
 
 async def send_chat(update: Update, context: ContextTypes.DEFAULT_TYPE, cid: int):
@@ -107,25 +126,27 @@ async def send_chat(update: Update, context: ContextTypes.DEFAULT_TYPE, cid: int
                 link = await context.bot.export_chat_invite_link(cid)
             except Exception:
                 link = c.invite_link or ""
-    except Exception:
-        pass
+    except Exception as ex:
+        log.info("get_chat(%s) failed: %s", cid, ex)
     text, kb = chat_card(cid, title, username, kind, link)
-    await update.message.reply_html(text, reply_markup=kb, disable_web_page_preview=True)
+    await update.effective_message.reply_html(
+        text, reply_markup=kb, link_preview_options=NO_PREVIEW
+    )
 
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     u = update.effective_user
     text = (
         f"🌸 <b>Hey {e(u.first_name)}!</b>\n{LINE}\n"
-        "Main <b>ID Finder Bot</b> hu ⚡\n\n"
-        "📌 <b>Kaise use karein:</b>\n"
-        "• Neeche ke buttons se User / Group / Channel select karo\n"
-        "• Koi <b>ID</b> bhejo (jaise <code>7360994054</code>)\n"
-        "• <b>@username</b> bhejo\n"
-        "• Kisi ka message <b>forward</b> karo\n\n"
-        "Result card ko aap kisi ko bhi forward kar sakte ho ➡️"
+        "I am <b>ID Finder Bot</b> ⚡\n\n"
+        "📌 <b>How to use:</b>\n"
+        "• Use the buttons below to pick a User / Bot / Group / Channel\n"
+        "• Send any numeric <b>ID</b>\n"
+        "• Send a <b>@username</b> or t.me link\n"
+        "• <b>Forward</b> any message to me\n\n"
+        "You can forward my result card to anyone ➡️"
     )
-    await update.message.reply_html(text, reply_markup=MENU)
+    await update.effective_message.reply_html(text, reply_markup=MENU)
 
 
 async def my_id(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -136,49 +157,66 @@ async def my_id(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def users_shared(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    for x in update.message.users_shared.users:
+    for x in update.effective_message.users_shared.users:
         await send_user(update, context, x.user_id)
 
 
 async def chat_shared(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    x = update.message.chat_shared
-    await send_chat(update, context, x.chat_id)
+    await send_chat(update, context, update.effective_message.chat_shared.chat_id)
 
 
 async def forwarded(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    o = update.message.forward_origin
+    o = update.effective_message.forward_origin
     if o.type == "user":
         await send_user(update, context, o.sender_user.id)
-    elif o.type in ("chat", "channel"):
-        c = o.sender_chat if o.type == "chat" else o.chat
-        await send_chat(update, context, c.id)
+    elif o.type == "chat":
+        await send_chat(update, context, o.sender_chat.id)
+    elif o.type == "channel":
+        await send_chat(update, context, o.chat.id)
     else:
-        await update.message.reply_text(
-            "🙈 Is user ne forward privacy on rakhi hai, ID nahi mil sakti."
+        await update.effective_message.reply_text(
+            "🙈 This user has hidden their account in forwards, so the ID is not available."
         )
 
 
 async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    t = update.message.text.strip()
+    msg = update.effective_message
+    t = (msg.text or "").strip()
+
     if t == "🪪 My ID":
         return await my_id(update, context)
 
     if re.fullmatch(r"-?\d{5,15}", t):
         n = int(t)
-        return await (send_chat(update, context, n) if n < 0 else send_user(update, context, n))
+        if n < 0:
+            return await send_chat(update, context, n)
+        return await send_user(update, context, n)
 
     m = re.search(r"(?:@|t\.me/)([A-Za-z0-9_]{4,32})", t)
     if m:
-        uname = "@" + m.group(1)
         try:
-            c = await context.bot.get_chat(uname)
+            c = await context.bot.get_chat("@" + m.group(1))
         except Exception:
-            return await update.message.reply_text("❌ Ye username nahi mila ya private hai.")
+            return await msg.reply_text("❌ Username not found, or it is private.")
         if c.type == "private":
             return await send_user(update, context, c.id)
         return await send_chat(update, context, c.id)
 
-    await update.message.reply_text("🤔 ID, @username ya forwarded message bhejo, ya buttons use karo.")
+    await msg.reply_text(
+        "🤔 Send an ID, a @username or a forwarded message, or use the buttons below.",
+        reply_markup=MENU,
+    )
+
+
+async def on_error(update: object, context: ContextTypes.DEFAULT_TYPE):
+    log.exception("Unhandled error", exc_info=context.error)
+    if isinstance(update, Update) and update.effective_message:
+        try:
+            await update.effective_message.reply_text(
+                "⚠️ Something went wrong. Please try again."
+            )
+        except Exception:
+            pass
 
 
 def main():
@@ -189,8 +227,10 @@ def main():
     app.add_handler(MessageHandler(filters.StatusUpdate.CHAT_SHARED, chat_shared))
     app.add_handler(MessageHandler(filters.FORWARDED, forwarded))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_text))
-    app.run_polling()
+    app.add_error_handler(on_error)
+    app.run_polling(allowed_updates=Update.ALL_TYPES)
 
 
 if __name__ == "__main__":
     main()
+    
